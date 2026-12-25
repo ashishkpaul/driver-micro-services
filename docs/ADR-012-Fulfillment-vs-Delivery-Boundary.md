@@ -96,7 +96,7 @@ Characteristics:
 
 ## Explicit Prohibitions (v1 – Hard Rules)
 
-The following actions are **explicitly forbidden** in v1 (for Saa9vi-created deliveries, only as modified by Amendment A1):
+The following actions are **explicitly forbidden** in v1 (for Saa9vi-created deliveries, only if and when Amendment A1 is accepted; until then no exception applies):
 
 ### ❌ No Fulfillment FSM Automation
 
@@ -325,9 +325,21 @@ A Saa9vi Super Admin override is performed in Saa9vi's own audited path and is r
 - Check delivery and `dispatchRequestId` references on every operation.
 - Retention of buyer coordinates, address, phone and evidence: Saa9vi proposes a 30-day purge after a terminal status and 15-minute rider-app masking at handover; Legal confirms the period. This service must implement it, including archives and logs.
 
-### A1.11 Conformance checklist (code at commit `7a368c5`)
+### A1.11 Applicability and conformance checklist
 
-Accepting this amendment does not make the code conform. These must change before an integration is enabled:
+**What applies to which implementation.** The amendment is meant for any implementation of this platform that serves Saa9vi: the existing service and a possible rebuild (for example the Phase 0 architecture package). The checklist below describes only the existing service.
+
+| Item | Applies to |
+|---|---|
+| Amendment A1 (rules, scope, handover workflow) | Every implementation serving Saa9vi |
+| The four-operation dispatch API contract | Every implementation serving Saa9vi |
+| OTP, verifier and signed-event requirements | Every implementation serving Saa9vi |
+| The conformance checklist below | The existing service at commit `7a368c5` only |
+| Implementation work | The existing service or the rebuild, as the owner decides after approval |
+
+A rebuild adopts the accepted contract but does not inherit the code-level findings below as if they described it.
+
+**Conformance checklist (existing service, commit `7a368c5`).** Accepting this amendment does not make the code conform. These must change before an integration is enabled:
 
 | # | Today | Required |
 |---|---|---|
