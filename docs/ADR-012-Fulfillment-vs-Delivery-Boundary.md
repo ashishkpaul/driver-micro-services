@@ -1,267 +1,210 @@
-Below is **ADR-012**, written in the **same formal, strict, Vendure-native style** as your existing ADRs, with **explicit prohibitions** to close the last remaining architectural loophole.
-
-This ADR does **not introduce new logic**.
-It **locks boundaries**, prevents accidental automation, and makes your v1 position unambiguous to future engineers.
-
-It is ready to commit as-is.
-
----
-
-```md
-# ADR-012: Fulfillment vs Delivery Boundary (Explicit Non-Automation)
+# ADR-012: Fulfillment vs Delivery Boundary
 
 ## Status
 
-Accepted
+**Accepted:** General Fulfillment/Delivery separation and non-automation boundary.
+
+**Proposed amendment:** Saa9vi integration profile (awaiting Driver Platform owner acceptance).
 
 ## Date
 
-2026-01-23
+2026-01-23 (original decision); Saa9vi profile proposed 2026-12-25.
 
 ## Context
 
-The platform is a **multi-vendor, location-constrained marketplace (v1)** built on **Vendure v3.5.1**.
+The platform integrates with external marketplace and delivery systems. A delivery service may assign drivers, manage routes, record pickup and handover, and emit delivery lifecycle events.
 
-Following prior decisions:
+Vendure has its own Fulfillment state machine and extension points, including `FulfillmentProcess` and `transitionFulfillmentToState`. These represent the marketplace's commercial fulfilment workflow; they are not the external driver's operational delivery state.
 
-- **ADR-003**: Cart & Checkout Invariants  
-- **ADR-005**: Delivery Logistics System Separation  
-- **ADR-006**: Domain Events & Integration Contracts  
-- **ADR-007**: Dispatch & Routing Algorithm  
-- **ADR-008**: Vendure ↔ Driver Webhook Mapping  
-- **ADR-009**: Delivery Lifecycle Events & Proof of Fulfillment  
-- **ADR-010.01**: Delivery Failure & Reassignment  
+The original v1 decision intentionally separated these domains and prohibited driver applications or driver services from directly controlling Vendure Fulfillment state. That boundary remains valid and is retained by this ADR.
 
-the system integrates with an **external Driver / Delivery Service** that:
-
-- Assigns drivers
-- Manages routing
-- Emits delivery lifecycle events
-
-Vendure, by design, already includes a **Fulfillment state machine** intended for **warehouse and shipping workflows**.
-
-Vendure also provides extension points such as:
-
-- `FulfillmentProcess`
-- `transitionFulfillmentToState`
-- Admin-only fulfillment mutations
-
-These capabilities **could** be used to automate fulfillment state transitions based on driver events.
-
-This ADR explicitly forbids that automation in **v1**.
-
----
+A Saa9vi integration now requires a narrowly scoped clarification: for a delivery created by Saa9vi, Saa9vi must be able to validate authenticated delivery evidence and update its own Vendure Fulfillment through its own authorised worker. The Driver Platform remains an operational system and does not gain Vendure access or authority.
 
 ## Decision
 
-### Core Principle
+### Core principle
 
-> **Delivery completion is not fulfillment automation.**
+> The delivery provider reports physical delivery facts. The marketplace owns and decides its commercial Fulfillment state.
 
-Vendure’s **Fulfillment FSM** and the external **Delivery lifecycle** are **intentionally separate domains**.
+The Driver Platform MUST NOT access Vendure credentials, APIs, database records, or Fulfillment state. It MUST NOT perform Vendure Fulfillment transitions.
 
-In **v1**, driver-originated events **MUST NOT** cause Fulfillment state transitions.
+The marketplace MAY independently consume authenticated delivery facts and update its own Fulfillment state, provided it validates the event, delivery identity, evidence, current state, and idempotency before applying a transition.
 
----
+The Saa9vi profile below is a scoped amendment to the original v1 non-automation rule. It does not grant the Driver Platform any additional authority.
 
-## Explicit Boundary Definition
+## 1. Domain boundary
 
-### Fulfillment (Vendure Core)
+### 1.1 Marketplace Fulfillment
 
-Fulfillment represents:
+The marketplace's Fulfillment represents its commercial and seller-facing fulfilment workflow. The marketplace owns:
 
-- Warehouse picking
-- Packing
-- Shipping handoff
-- Seller-side operational workflows
+- Fulfillment state and transitions;
+- seller and buyer notifications derived from its own state transitions;
+- order completion, refunds, payment capture or settlement decisions;
+- commercial reporting and dispute resolution.
 
-Characteristics:
+The marketplace remains responsible for validating external delivery facts before changing its Fulfillment.
 
-- Admin-only mutations
-- Human-verified actions
-- Auditable seller operations
-- Optional per seller / per channel
+### 1.2 Driver Platform Delivery
 
----
+The Driver Platform owns the operational delivery lifecycle, including:
 
-### Delivery (External System)
+- dispatch and driver assignment;
+- route and delivery execution;
+- pickup and delivery-attempt records;
+- recipient handover verification where configured;
+- delivery evidence and operational timestamps;
+- delivery retries, cancellation responses and return facts.
 
-Delivery represents:
+The Driver Platform is authoritative for the operational facts it records. It is not authoritative for the marketplace's commercial Fulfillment state.
 
-- Last-mile logistics
-- Driver assignment
-- Pickup and drop-off
-- Proof of fulfillment
+## 2. General rules (all integrations)
 
-Characteristics:
+Unless a separately documented integration profile explicitly provides otherwise, the following rules apply:
 
-- Operated externally
-- Event-driven
-- Append-only lifecycle
-- May fail or retry independently
+1. Driver-originated events MUST NOT directly mutate a marketplace's Fulfillment state.
+2. Driver applications and driver-service processes MUST NOT call a marketplace's Admin API or authenticate as marketplace administrators or sellers.
+3. The Driver Platform MUST NOT hold marketplace administrator credentials or database access.
+4. Delivery completion MUST NOT, by itself, trigger refunds, payment capture, settlement, or aggregate-order completion.
+5. Delivery events MUST be treated as external input: authenticated, validated, idempotently processed, and reconciled where necessary.
+6. A marketplace decides whether and how validated delivery facts affect its own commercial workflow.
 
----
+A marketplace may implement its own worker or integration service to apply a transition under its own authorization and business rules. That worker is part of the marketplace boundary, not the Driver Platform.
 
-## Explicit Prohibitions (v1 – Hard Rules)
+## 3. Saa9vi integration profile (proposed amendment)
 
-The following actions are **explicitly forbidden** in v1:
+### 3.1 Scope
 
-### ❌ No Fulfillment FSM Automation
+This profile applies only to deliveries explicitly created by Saa9vi under its approved local-hub integration contract. It covers Saa9vi local riders and local fleet partners.
 
-Inbound delivery events (`DELIVERY_*_V1`) MUST NOT:
+It does not make the Driver Platform the integration layer for national, inter-city, or international courier services. Those remain separate Saa9vi Shipping provider integrations.
 
-- Call `transitionFulfillmentToState`
-- Modify `Fulfillment.state`
-- Use `FulfillmentProcess`
-- Override admin-only fulfillment transitions
-- Bypass seller/admin verification
+Other Driver Platform consumers retain the general rules in section 2 unless they adopt their own separately reviewed profile.
 
----
+### 3.2 Responsibility split
 
-### ❌ No Driver-App-to-Fulfillment Access
+For Saa9vi-created deliveries:
 
-Driver-side applications MUST NOT:
+- The Driver Platform creates and operates the delivery, assigns the rider, records operational status and evidence, and reports signed delivery facts.
+- Saa9vi owns the commercial Order and Fulfillment, validates the Driver Platform's reports, and performs any resulting Fulfillment transition through Saa9vi-controlled Vendure code.
+- The Driver Platform MUST NOT call Vendure, possess Vendure credentials, read or write Vendure data, or decide Saa9vi Fulfillment state.
+- Saa9vi MUST NOT treat an unauthenticated, unsigned, duplicate, stale, mismatched, or unsupported delivery report as authority to transition a Fulfillment.
 
-- Call Admin API mutations
-- Authenticate as admin or seller users
-- Transition fulfillment states
-- Complete orders implicitly
+### 3.3 Delivery handover and OTP
 
----
+The intended recipient handover flow is:
 
-### ❌ No Implicit Order Completion
+1. The Driver Platform reports pickup through a signed, versioned delivery event.
+2. Saa9vi validates the event and transitions the matching Fulfillment from `Pending` to `Shipped` through its own worker.
+3. At the `Shipped` transition, Saa9vi generates a cryptographically random, single-use handover code and sends it to the buyer (for example, by email and the authenticated order page).
+4. Saa9vi sends the Driver Platform a verifier for that delivery. It MUST send the verifier, never the plaintext code. The rider application MUST NOT receive the code or verifier.
+5. The recipient gives the code to the rider at physical handover. The rider enters it into the Driver Platform.
+6. The Driver Platform verifies the code against the stored verifier, enforces attempt limits, lockout, expiry and any configured proximity rule, and records the verification result.
+7. On successful verification, the Driver Platform emits a signed, uniquely identified delivery event containing the verification result and evidence, but never the plaintext code or verifier.
+8. Saa9vi validates the event and, if all checks pass and the matching Fulfillment is still `Shipped`, its own worker transitions the Fulfillment to `Delivered`.
+9. Saa9vi derives seller and buyer notifications from the successful Vendure Fulfillment transition. The Driver Platform does not send those commercial notifications.
 
-Delivery completion MUST NOT:
+The recipient's provision of the code to the rider is the handover confirmation. Saa9vi MUST NOT require a second recipient confirmation after successful rider-side verification.
 
-- Auto-complete Seller Orders
-- Auto-complete Aggregate Orders
-- Trigger refunds
-- Trigger payment capture/settlement
-- Trigger customer notifications
+### 3.4 Evidence and event validation
 
-Order completion remains a **business decision**, not a logistics side-effect.
+The Saa9vi integration contract is expected to use versioned delivery events, including:
 
----
+- `DELIVERY_ACCEPTED_V1`;
+- `DELIVERY_PICKED_UP_V1`;
+- `DELIVERY_ATTEMPT_FAILED_V1`;
+- `DELIVERY_DELIVERED_V1`;
+- `DELIVERY_RETURNED_V1`;
+- `DELIVERY_CANCELLED_V1`.
 
-## Allowed Vendure Behavior (v1)
+The final event schemas and exact field requirements remain subject to the separate API/event contract review.
 
-Vendure MAY:
+For a Saa9vi local-hub delivery, `DELIVERY_DELIVERED_V1` is eligible to trigger Saa9vi's worker transition only when it includes valid handover verification evidence. A delivered status without the required evidence MUST be quarantined and surfaced for operational review.
 
-- Accept inbound delivery lifecycle events via webhooks
-- Persist delivery metadata in `SellerOrder.customFields`
-- Record proof URLs and timestamps
-- Expose delivery evidence in Admin UI (read-only)
-- Allow human operators to decide next actions
+Events MUST be authenticated with a signature over the request timestamp and raw body, checked against an allowed clock-skew window, and protected against replay. Event identifiers MUST be unique and processed idempotently. Delivery identity and `dispatchRequestId` MUST match the Saa9vi dispatch record and Fulfillment.
 
-Vendure MUST remain **passive** with respect to delivery outcomes.
+Duplicate events MUST NOT cause duplicate transitions or notifications. Late, out-of-order, mismatched, unsupported, or invalid-evidence events MUST be quarantined rather than applied.
 
----
+### 3.5 Dispatch API responsibilities
 
-## Rationale
+The proposed Saa9vi service-to-service contract contains four operations:
 
-This boundary exists to prevent:
+1. **Create dispatch** — create an operational delivery using an idempotent `dispatchRequestId`.
+2. **Cancel dispatch** — request cancellation and return an explicit accepted/refused result.
+3. **`setHandoverVerifier`** — set or replace the verifier after Saa9vi transitions the Fulfillment to `Shipped`. Each issue or resend carries a monotonically increasing `verifierGeneration`; the Driver Platform accepts only a higher generation. A stale retry MUST NOT overwrite a newer verifier. Resending MUST NOT reset the delivery's failed-attempt counter or lock.
+4. **Read delivery status** — authenticated request/response operation for reconciliation. It returns delivery identity and status, plus verification evidence where applicable. It is not a delivery event and MUST NOT bypass Saa9vi's normal inbox validation path.
 
-- Accidental coupling of checkout to logistics availability
-- Irreversible state corruption from retrying webhooks
-- Sellers losing operational control
-- Vendure becoming a logistics engine
-- Breaking upgrade paths of Vendure core
+All operations use scoped service credentials, signed requests with timestamps, TLS, replay protection and idempotency where applicable. The Driver Platform MUST NOT accept the plaintext handover code through these operations.
 
-This separation mirrors real-world systems:
+The exact paths, request/response schemas, credential lifecycle, timestamp tolerance, key rotation and error codes remain to be finalised in the API contract. This ADR approves the responsibility boundary and operation set, not an implementation.
 
-- Amazon: fulfillment ≠ last-mile delivery
-- Zomato: kitchen ops ≠ rider ops
-- Shopify: order state ≠ carrier delivery state
+### 3.6 Cancellation, attempts and returns
 
----
+- A Saa9vi dispatch that is still `QUEUED` and has not been sent to the provider may be cancelled immediately by Saa9vi.
+- Once the provider has accepted the dispatch, Saa9vi records `CANCEL_REQUESTED` and waits for the provider's acknowledgement. If pickup has begun and the provider refuses cancellation, delivery continues.
+- A failed delivery attempt is an operational fact; it does not by itself mark the Fulfillment delivered or cancelled.
+- A `RETURNED` event records return evidence and alerts Saa9vi operations and the seller. It does not independently decide stock restoration, refund, or a Fulfillment transition. Those actions require Saa9vi's separately defined return workflow.
 
-## Rejected Alternatives
+### 3.7 Administrative overrides
 
-### ❌ Automate Fulfillment on `DELIVERY_DELIVERED`
+If Saa9vi resolves a delivery dispute through an audited Super Admin override, the evidence level MUST be recorded as `ADMIN_OVERRIDE`, not `VERIFIED_HANDOVER`.
 
-Rejected because:
+An administrative override is not proof of physical recipient handover and MUST NOT satisfy review eligibility rules that require `VERIFIED_HANDOVER`. The override is performed through Saa9vi's own authorised and audited path; it does not grant the Driver Platform transition authority.
 
-- Driver systems are unreliable by nature
-- Delivery retries are common
-- Fulfillment is a seller responsibility
-- Violates ADR-003 checkout invariants
+## 4. Security and operational requirements
 
----
+For the Saa9vi profile:
 
-### ❌ Use FulfillmentProcess for Driver Events
+- Service-to-service requests and outbound events MUST be authenticated, signed, timestamped and protected against replay.
+- Secrets and verifiers MUST never be written to application logs.
+- The plaintext handover code MUST never be sent to the Driver Platform or rider application.
+- Verifier generations MUST be monotonic; stale generations MUST be rejected.
+- Attempt limits, lockout, expiry and single-use semantics MUST be enforced by the Driver Platform.
+- Delivery and Fulfillment references MUST be scoped and checked on every event.
+- Inbound events MUST be persisted before asynchronous processing, with idempotency and retry handling.
+- Reconciliation MUST use the authenticated status-read operation and feed the result through the same validation/inbox path as a webhook. A bare `DELIVERED` status without verification evidence MUST NOT transition a Fulfillment.
+- Personal data and delivery evidence retention periods require separate Legal confirmation and implementation.
 
-Rejected because:
+## 5. Explicit prohibitions retained
 
-- FulfillmentProcess is designed for internal workflows
-- Introduces implicit side effects
-- Breaks auditability
+The Saa9vi profile does not weaken these prohibitions:
 
----
+The Driver Platform and its applications MUST NOT:
 
-## Consequences
+- call Vendure Admin API mutations;
+- authenticate as a Saa9vi administrator, seller, or buyer;
+- read or write Saa9vi database records;
+- call `transitionFulfillmentToState` or otherwise mutate `Fulfillment.state`;
+- decide whether an order is commercially complete;
+- trigger Saa9vi refunds, payment capture, settlement, or commercial notifications.
+
+Only Saa9vi may apply its own Fulfillment transitions, using its own validated integration events and authorised worker.
+
+## 6. Consequences
 
 ### Positive
 
-- Clear ownership boundaries
-- No accidental automation
-- Safe webhook retries
-- Human-in-the-loop operations
-- Upgrade-safe Vendure core
+- One clear owner for commercial Fulfillment state.
+- The Driver Platform remains reusable and marketplace-neutral.
+- Saa9vi can automate its local delivery workflow without granting a delivery provider commerce-system authority.
+- OTP handover evidence is distinguishable from administrative dispute resolution.
+- Duplicate, delayed, invalid, or replayed events cannot directly mutate Fulfillment state.
 
-### Trade-offs
+### Trade-offs and remaining work
 
-- Manual intervention required for exceptional cases
-- No “auto-complete” convenience in v1
-- Requires admin discipline
+- The Driver Platform must implement the Saa9vi profile and its service-to-service contract before integration.
+- Saa9vi must implement and verify its own event inbox, worker, Fulfillment guards, notifications and reconciliation.
+- The API/event schemas, retention policy, operational thresholds and scratch-server proof remain separate gates.
+- No dispatch implementation is authorised solely by accepting this ADR.
 
-These trade-offs are **intentional**.
+## 7. Acceptance and compatibility
 
----
+The original general Fulfillment/Delivery separation remains accepted.
 
-## Compatibility
+The Saa9vi integration profile in section 3 is **proposed** and requires explicit acceptance by the Driver Platform repository owner. Once accepted, it applies only to Saa9vi-created deliveries. It does not automatically change the contract for other consumers.
 
-This ADR is fully compatible with:
-
-- ADR-001 → ADR-011
-- Vendure v3.5.1
-- Multi-vendor Seller Orders
-- Pinelab Webhook Plugin
-- External Driver Microservices
-
-No breaking changes.
-
----
+Acceptance of this profile does not approve implementation, deployment, provider fees, payouts, or a production pilot. Those require their own reviews and approvals.
 
 ## Summary
 
-> **In v1, delivery events record facts.  
-> Fulfillment remains a human-controlled workflow.  
-> Automation is explicitly forbidden.**
-
-This ADR permanently closes the automation loophole and freezes the v1 delivery architecture.
-
----
-
-## Follow-Ups (Optional, v2+)
-
-- ADR-013: Fulfillment Automation Guards (if ever needed)
-- ADR-014: Seller-Controlled Fulfillment Automation (opt-in)
-- ADR-015: SLA & Delivery Guarantees
-
-None are required for v1.
-```
-
----
-
-### ✅ What this gives you
-
-* A **hard architectural stop-sign**
-* Zero ambiguity for future engineers
-* Protection against “helpful” but dangerous automation
-* A clean handoff point for v2 experimentation
-
-If you want, next we can do **one final thing only**:
-
-👉 **v1 Architecture Freeze Checklist (one page)**
-
-After that, this system is genuinely production-frozen.
+> The Driver Platform owns physical delivery operations and reports authenticated facts. The marketplace owns commercial Fulfillment state. For the explicitly scoped Saa9vi profile, Saa9vi validates delivery evidence and performs its own Fulfillment transitions; the Driver Platform never accesses or controls Vendure.
